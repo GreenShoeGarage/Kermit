@@ -60,6 +60,9 @@ class Line {
     }
   }
   async release() { try { await this.reader.cancel(); } catch (e) { void e; } try { this.reader.releaseLock(); } catch (e) { void e; } }
+  /* Give the lock back WITHOUT cancelling. Cancelling a socket's readable
+     tears the socket down, which is fatal if you are about to upgrade it. */
+  detach() { try { this.reader.releaseLock(); } catch (e) { void e; } }
 }
 
 export class FtpSession {
@@ -106,11 +109,15 @@ export class FtpSession {
     const r = await this.cmd("AUTH TLS");
     if (r.code >= 400) throw new FtpError("no_tls", "The server refused AUTH TLS, so it does not offer explicit FTPS.", r.text);
     if (typeof this.socket.startTls !== "function") throw new FtpError("transport", "This runtime cannot upgrade the socket to TLS.");
-    /* startTls() may be called once. It returns a NEW socket, and every reader
-       and writer taken from the old one stops working, so both are retaken. */
+    /* startTls() may be called once, and the reader and writer on the original
+       socket MUST be released before it is called, not after: the upgraded
+       socket hands back the same underlying streams, and a lock still held
+       from before the upgrade makes getWriter() fail with "This WritableStream
+       is currently locked to a writer". Release, upgrade, then take fresh
+       readers and writers from the socket startTls() returns.             */
+    if (this.line) { this.line.detach(); this.line = null; }
+    if (this.writer) { try { this.writer.releaseLock(); } catch (e) { void e; } this.writer = null; }
     const upgraded = this.socket.startTls();
-    if (this.line) { await this.line.release(); }
-    if (this.writer) { try { this.writer.releaseLock(); } catch (e) { void e; } }
     this.socket = upgraded;
     this._bind(this.socket);
     this.tlsOn = true;

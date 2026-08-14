@@ -554,8 +554,16 @@ async function remoteOp(msg, note) {
    Local side
    =========================================================================== */
 const canFolders = typeof window.showDirectoryPicker === "function";
+const fromFile = location.protocol === "file:";
+/* Chrome and Edge switch the File System Access API OFF for file:// pages, so
+   a double clicked copy of this file can never open a folder however capable
+   the browser is. Serving it over localhost is the whole fix.             */
+function whyNoFolders() {
+  if (fromFile) return "Chrome and Edge turn folder access off for pages opened straight from disk. Serve this file instead: run  python3 -m http.server 8080  in its folder, then open http://localhost:8080/ftp.html";
+  return "This browser has no folder picker. Chrome and Edge have one; Safari and Firefox do not.";
+}
 async function openFolder() {
-  if (!canFolders) { $("btnAddFiles").click(); return; }
+  if (!canFolders) { log("err", whyNoFolders()); $("btnAddFiles").click(); return; }
   try {
     const dir = await window.showDirectoryPicker({ mode: "readwrite" });
     S.local.stack = [];
@@ -564,7 +572,6 @@ async function openFolder() {
 }
 async function enterFolder(handle, name) {
   S.local.dir = handle;
-  S.local.path = S.local.path && name !== handle.name ? S.local.path : (S.local.stack.map(s => s.name).concat(name).join("/"));
   S.local.path = "/" + S.local.stack.map(s => s.name).concat(name).join("/").replace(/^\/+/, "");
   await readFolder();
 }
@@ -604,9 +611,11 @@ function addFiles() {
   const input = el("input", { type: "file", multiple: "multiple", class: "hidden" });
   input.addEventListener("change", () => {
     const picked = Array.from(input.files).map(f => ({ name: f.name, dir: false, size: f.size, mtime: f.lastModified, file: f }));
-    S.local.entries = sortEntries(S.local.entries.filter(e => e.handle).concat(picked));
-    if (!S.local.path) { S.local.path = "(picked files)"; $("localPath").value = S.local.path; }
+    const names = new Set(picked.map(p => p.name));
+    S.local.entries = sortEntries(S.local.entries.filter(e => !names.has(e.name)).concat(picked));
+    if (!S.local.dir) { S.local.path = picked.length + " picked file" + (picked.length === 1 ? "" : "s"); $("localPath").value = S.local.path; }
     renderLocal();
+    log("note", "Added " + picked.length + " file" + (picked.length === 1 ? "" : "s") + ". Double click one, or drag it across, to upload.");
   });
   document.body.appendChild(input);
   input.click();
@@ -1037,8 +1046,15 @@ function boot() {
 
   wireDrops();
   renderLocal(); renderRemote(); renderQueue();
-  $("btnAddFiles").classList.toggle("hidden", canFolders === false ? false : false);
-  if (!canFolders) log("note", "This browser cannot open a whole folder. Use Files to pick individual files; downloads will go to your downloads folder.");
+  if (!canFolders) {
+    $("btnOpenFolder").textContent = "Open folder";
+    $("btnOpenFolder").title = whyNoFolders();
+    const box = $("localEmpty");
+    clear(box);
+    box.appendChild(el("b", { text: "No folder access in this browser" }));
+    box.appendChild(document.createTextNode(whyNoFolders() + " Meanwhile, press Files to pick individual files; downloads will go to your downloads folder."));
+    log("note", whyNoFolders());
+  }
   log("note", "Ready. Version " + APP.version + ".");
   if (!S.relay.url) log("note", "No relay set yet. Press Relay to point this at your own Cloudflare Worker.");
   else log("note", "Relay " + S.relay.url + ". Enter the token in the Relay dialog before connecting.");

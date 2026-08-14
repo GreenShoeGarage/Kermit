@@ -232,6 +232,77 @@ async function makeApp(env, dial) {
   ok("a relay deployed without a token refuses and says how to fix it", /wrangler secret put/.test(none), none);
 }
 
+/* ============ the explicit FTPS upgrade, and its ordering rule ==========
+   workerd hands back the SAME underlying streams from startTls(), so a lock
+   still held from before the upgrade makes getWriter() fail. This fake socket
+   enforces that rule the way the runtime does, which is the failure that got
+   past the suite the first time: the stub refuses AUTH TLS, so nothing here
+   ever exercised the upgrade.                                              */
+{
+  const { FtpSession } = await import(path.join(ROOT, "relay/src/ftp.js"));
+  function scriptedSocket(lines) {
+    let locked = { r: false, w: false };
+    let queue = lines.slice();
+    const sent = [];
+    const mk = () => ({
+      readable: new ReadableStream({
+        start(c) { this._c = c; pump(c); },
+        cancel() { cancelled = true; }
+      }),
+      writable: new WritableStream({ write(chunk) { sent.push(new TextDecoder().decode(chunk)); } }),
+      startTls() {
+        if (locked.r || locked.w) throw new TypeError("This WritableStream is currently locked to a writer.");
+        upgrades++;
+        return sock;
+      },
+      close() {}
+    });
+    let cancelled = false, upgrades = 0;
+    function pump(c) {
+      const step = () => {
+        if (!queue.length) return;
+        c.enqueue(new TextEncoder().encode(queue.shift() + "\r\n"));
+        setTimeout(step, 1);
+      };
+      setTimeout(step, 1);
+    }
+    /* One pair of streams, wrapped so locking is observable. */
+    const realReadable = new ReadableStream({ start(c) { pump(c); } });
+    const realWritable = new WritableStream({ write(chunk) { sent.push(new TextDecoder().decode(chunk)); } });
+    const sock = {
+      get readable() { return realReadable; },
+      get writable() { return realWritable; },
+      startTls() {
+        if (realReadable.locked || realWritable.locked) {
+          throw new TypeError("This WritableStream is currently locked to a writer.");
+        }
+        upgrades++;
+        return sock;
+      },
+      close() {},
+      sent, get upgrades() { return upgrades; }
+    };
+    void mk; void cancelled; void locked;
+    return sock;
+  }
+  const sock = scriptedSocket([
+    "220 Welcome to Pure-FTPd", "234 AUTH TLS OK.", "200 PBSZ=0", "200 PROT now Private",
+    "331 password required", "230 logged in", "200 TYPE ok", "500 unknown command"
+  ]);
+  const ftp = new FtpSession(async () => sock);
+  let err = null;
+  try {
+    await ftp.open("ftps_explicit", "ftp.example.com", 21);
+    await ftp.login("mike", "secret");
+  } catch (e) { err = e; }
+  ok("explicit FTPS completes the AUTH TLS upgrade", err === null, err && err.message);
+  ok("the socket was upgraded exactly once", sock.upgrades === 1, String(sock.upgrades));
+  ok("PBSZ and PROT were sent after the upgrade, on fresh streams",
+    sock.sent.some(l => /^PBSZ 0/.test(l)) && sock.sent.some(l => /^PROT P/.test(l)), sock.sent.join("|"));
+  ok("the session is marked as encrypted", ftp.tlsOn === true && ftp.protP === true);
+  ok("the password was still sent, and only once", sock.sent.filter(l => /^PASS /.test(l)).length === 1);
+}
+
 /* ========================= relay hygiene ================================= */
 {
   const src = fs.readFileSync(path.join(ROOT, "relay/src/index.js"), "utf8") +
