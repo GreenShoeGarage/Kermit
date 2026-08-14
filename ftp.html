@@ -86,6 +86,11 @@ td.perm{font:11.5px var(--mono);color:var(--faint)}
 .dir .name{font-weight:500}
 .empty{padding:22px 14px;color:var(--faint);font-size:12.5px}
 .empty b{display:block;color:var(--dim);font-weight:600;margin-bottom:3px}
+.hint{margin-top:13px;padding:10px 12px;background:#141a20;border:1px solid var(--line);
+  border-left:3px solid var(--accent);border-radius:0 5px 5px 0;color:var(--dim);line-height:1.65}
+.hint b{display:block;color:var(--ink);margin-bottom:6px}
+.hint code{display:block;font:12.5px var(--mono);color:#9fd0ff;background:#0d1114;
+  border:1px solid var(--line);border-radius:4px;padding:6px 9px;margin:5px 0;user-select:all}
 .drop{outline:2px dashed var(--accent);outline-offset:-4px}
 
 /* ---- queue ---- */
@@ -172,8 +177,14 @@ a{color:var(--accent)}
         <tbody id="localList"></tbody>
       </table>
       <div class="empty" id="localEmpty">
-        <b>No local folder open</b>
-        Open a folder to browse and drag files across. Chrome and Edge can open a real folder; other browsers can still pick files.
+        <b id="localEmptyTitle">No local folder open</b>
+        <span id="localEmptyWhy">Open a folder to browse and drag files across. Chrome and Edge can open a real folder; other browsers can still pick files.</span>
+        <div class="hint">
+          <b>To be able to select a folder, serve this file instead of opening it from disk:</b>
+          <code>python3 -m http.server 8080</code>
+          then in browser go to
+          <code>http://localhost:8080/ftp.html</code>
+        </div>
       </div>
     </div>
   </section>
@@ -559,8 +570,14 @@ const fromFile = location.protocol === "file:";
    a double clicked copy of this file can never open a folder however capable
    the browser is. Serving it over localhost is the whole fix.             */
 function whyNoFolders() {
-  if (fromFile) return "Chrome and Edge turn folder access off for pages opened straight from disk. Serve this file instead: run  python3 -m http.server 8080  in its folder, then open http://localhost:8080/ftp.html";
-  return "This browser has no folder picker. Chrome and Edge have one; Safari and Firefox do not.";
+  /* Three separate reasons the picker can be missing, and they need different
+     fixes, so guessing the wrong one wastes the operator's time.          */
+  if (navigator.brave) {
+    return "Brave ships the File System Access API switched off. Open brave://flags/#file-system-access-api, set it to Enabled and relaunch. If that flag is not in your build, use Chrome or Edge instead." +
+      (fromFile ? " You will also need to serve this file rather than opening it from disk: run  python3 -m http.server 8080  in its folder and open http://localhost:8080/ftp.html" : "");
+  }
+  if (fromFile) return "Chromium browsers turn folder access off for pages opened straight from disk. Serve this file instead: run  python3 -m http.server 8080  in its folder, then open http://localhost:8080/ftp.html";
+  return "This browser has no folder picker. Chrome and Edge have one; Safari, Firefox and Brave do not, though Brave can be switched on at brave://flags/#file-system-access-api";
 }
 async function openFolder() {
   if (!canFolders) { log("err", whyNoFolders()); $("btnAddFiles").click(); return; }
@@ -670,7 +687,9 @@ function renderLocal() {
   const body = $("localList");
   clear(body);
   const has = S.local.entries.length > 0;
-  $("localEmpty").classList.toggle("hidden", has || !!S.local.path);
+  /* The note stays on screen until a real folder is open, which is exactly
+     when it stops being the thing you need to read.                       */
+  $("localEmpty").classList.toggle("hidden", !!S.local.dir);
   $("btnLocalUp").disabled = !S.local.stack.length;
   if (has && S.local.stack.length) body.appendChild(upRow("local"));
   for (const e of S.local.entries) body.appendChild(rowFor(e, "local"));
@@ -1047,12 +1066,14 @@ function boot() {
   wireDrops();
   renderLocal(); renderRemote(); renderQueue();
   if (!canFolders) {
-    $("btnOpenFolder").textContent = "Open folder";
+    /* Update the wording around the standing note rather than replacing the
+       block, or the two commands it exists to hold get wiped out.         */
     $("btnOpenFolder").title = whyNoFolders();
-    const box = $("localEmpty");
-    clear(box);
-    box.appendChild(el("b", { text: "No folder access in this browser" }));
-    box.appendChild(document.createTextNode(whyNoFolders() + " Meanwhile, press Files to pick individual files; downloads will go to your downloads folder."));
+    $("localEmptyTitle").textContent = fromFile
+      ? "Folder access is off because this page was opened from disk"
+      : "This browser has no folder picker";
+    $("localEmptyWhy").textContent = whyNoFolders() +
+      " Meanwhile, press Files to pick individual files; downloads will go to your downloads folder.";
     log("note", whyNoFolders());
   }
   log("note", "Ready. Version " + APP.version + ".");
