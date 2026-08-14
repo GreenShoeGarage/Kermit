@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<!-- ftp.html :: a browser FTP client :: v2.0.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FTP</title>
+<style>
+:root{
+  --bg:#12161a; --panel:#171c21; --panel2:#1c2229; --line:#2a333c;
+  --ink:#dfe6ec; --dim:#8b98a5; --faint:#5d6b78;
+  --accent:#4c9be8; --ok:#4caf7d; --warn:#d9a441; --bad:#e05c5c;
+  --row:#1a2026; --rowalt:#171c21; --sel:#27405c;
+  --ui:ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"Cascadia Mono",Menlo,monospace;
+  --touch:28px;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg);color:var(--ink);font:13px/1.45 var(--ui);
+  display:flex;flex-direction:column;overflow:hidden;
+}
+button,input,select{font:inherit;color:inherit}
+button{
+  background:var(--panel2);border:1px solid var(--line);border-radius:4px;
+  padding:4px 10px;min-height:var(--touch);cursor:pointer;white-space:nowrap;
+}
+button:hover:not(:disabled){background:#232b33;border-color:#3a4650}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--accent);border-color:var(--accent);color:#08101a;font-weight:600}
+button.primary:hover:not(:disabled){background:#5aa6ee}
+button.danger:hover:not(:disabled){border-color:var(--bad);color:#ffb3b3}
+input,select{
+  background:#0e1216;border:1px solid var(--line);border-radius:4px;
+  padding:4px 7px;min-height:var(--touch);min-width:0;
+}
+input:focus-visible,select:focus-visible,button:focus-visible,[tabindex]:focus-visible{
+  outline:2px solid var(--accent);outline-offset:1px
+}
+.hidden{display:none !important}
+
+/* ---- bars ---- */
+.bar{display:flex;gap:6px;align-items:center;padding:6px 8px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.bar label{display:flex;align-items:center;gap:5px;color:var(--dim);font-size:12px}
+.bar label input{width:130px}
+.bar label input.short{width:64px}
+.spacer{flex:1}
+.status{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
+.dot.on{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.dot.busy{background:var(--warn)}
+
+/* ---- log ---- */
+#log{
+  height:118px;overflow:auto;background:#0d1114;border-bottom:1px solid var(--line);
+  font:12px/1.5 var(--mono);padding:5px 8px;
+}
+#log div{white-space:pre-wrap;word-break:break-word}
+.l-out{color:#7fb4e8}.l-in{color:#9fb3a8}.l-err{color:#ff9b9b}.l-note{color:var(--faint)}
+
+/* ---- panes ---- */
+.panes{flex:1;display:flex;min-height:0}
+.pane{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--panel)}
+.pane+.pane{border-left:1px solid var(--line)}
+.pane header{display:flex;gap:5px;align-items:center;padding:5px 7px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.pane header .title{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--faint);flex:none}
+.pane header input{flex:1;font:12px var(--mono)}
+.pane header button{padding:3px 7px;min-height:24px;font-size:12px}
+.listwrap{flex:1;overflow:auto;position:relative}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+thead th{
+  position:sticky;top:0;z-index:1;background:var(--panel2);text-align:left;
+  padding:4px 8px;border-bottom:1px solid var(--line);color:var(--dim);font-weight:600;font-size:11.5px;
+}
+tbody tr{background:var(--row);cursor:default}
+tbody tr:nth-child(even){background:var(--rowalt)}
+tbody tr:hover{background:#212a32}
+tbody tr[aria-selected="true"]{background:var(--sel)}
+tbody td{padding:3px 8px;border-bottom:1px solid #1f262d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+td.name{max-width:1px;width:60%}
+td.size,td.num{text-align:right;font-variant-numeric:tabular-nums;color:var(--dim)}
+td.perm{font:11.5px var(--mono);color:var(--faint)}
+.ico{display:inline-block;width:15px;color:var(--faint)}
+.dir .ico{color:var(--accent)}
+.dir .name{font-weight:500}
+.empty{padding:22px 14px;color:var(--faint);font-size:12.5px}
+.empty b{display:block;color:var(--dim);font-weight:600;margin-bottom:3px}
+.drop{outline:2px dashed var(--accent);outline-offset:-4px}
+
+/* ---- queue ---- */
+#queue{height:172px;display:flex;flex-direction:column;border-top:1px solid var(--line);background:var(--panel)}
+#queue header{display:flex;gap:6px;align-items:center;padding:4px 8px;background:var(--panel2);border-bottom:1px solid var(--line)}
+#queue header .title{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+#queue .listwrap{background:var(--panel)}
+.prog{position:relative;height:13px;background:#0e1216;border-radius:3px;overflow:hidden;min-width:70px}
+.prog i{position:absolute;inset:0 auto 0 0;background:var(--accent);transition:width .15s linear}
+.prog.done i{background:var(--ok)}
+.prog.bad i{background:var(--bad)}
+.prog span{position:absolute;inset:0;text-align:center;font-size:10.5px;line-height:13px;color:#dbe6f0;mix-blend-mode:difference}
+.st-done{color:var(--ok)}.st-bad{color:var(--bad)}.st-run{color:var(--accent)}.st-wait{color:var(--faint)}
+
+/* ---- menu + dialog ---- */
+#menu{position:fixed;z-index:60;background:var(--panel2);border:1px solid var(--line);border-radius:6px;
+  padding:4px;min-width:172px;box-shadow:0 10px 30px rgba(0,0,0,.55)}
+#menu button{display:block;width:100%;text-align:left;background:none;border:none;border-radius:4px;padding:5px 9px;min-height:26px}
+#menu button:hover{background:var(--accent);color:#08101a}
+#menu hr{border:none;border-top:1px solid var(--line);margin:4px 2px}
+dialog{
+  background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;
+  padding:0;max-width:min(560px,94vw);box-shadow:0 20px 60px rgba(0,0,0,.6)
+}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog h2{margin:0;padding:12px 16px;font-size:14px;border-bottom:1px solid var(--line)}
+dialog .body{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+dialog .body p{margin:0;color:var(--dim);font-size:12.5px}
+dialog .body label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}
+dialog footer{display:flex;gap:8px;justify-content:flex-end;padding:11px 16px;border-top:1px solid var(--line)}
+.warn{border-left:3px solid var(--warn);background:#221d10;padding:9px 11px;border-radius:0 5px 5px 0;color:#e8d5a8;font-size:12.5px}
+.sites{display:flex;flex-direction:column;gap:3px;max-height:190px;overflow:auto}
+.sites .site{display:flex;gap:6px;align-items:center;padding:5px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:4px}
+.sites .site b{font-weight:600}.sites .site span{color:var(--faint);font-size:11.5px;flex:1}
+a{color:var(--accent)}
+@media (max-width:820px){
+  .panes{flex-direction:column}
+  .pane+.pane{border-left:none;border-top:1px solid var(--line)}
+  #log{height:84px}#queue{height:150px}
+  .bar label input{width:104px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none !important;animation:none !important}}
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="btnSites">Sites</button>
+  <button id="btnRelay">Relay</button>
+  <span class="spacer"></span>
+  <span class="status"><span class="dot" id="dot"></span><span id="statusText">Not connected</span></span>
+</div>
+
+<div class="bar" id="quick">
+  <label>Protocol
+    <select id="proto">
+      <option value="ftp">FTP</option>
+      <option value="ftps_explicit" selected>FTPS (explicit)</option>
+      <option value="ftps_implicit">FTPS (implicit)</option>
+    </select>
+  </label>
+  <label>Host <input id="host" placeholder="ftp.example.com" autocomplete="off"></label>
+  <label>User <input id="user" placeholder="username" autocomplete="username"></label>
+  <label>Password <input id="pass" type="password" autocomplete="current-password"></label>
+  <label>Port <input id="port" class="short" inputmode="numeric" placeholder="21"></label>
+  <button id="btnConnect" class="primary">Connect</button>
+  <button id="btnDisconnect" disabled>Disconnect</button>
+</div>
+
+<div id="log" role="log" aria-label="Message log" aria-live="polite"></div>
+
+<div class="panes">
+  <section class="pane" id="localPane">
+    <header>
+      <span class="title">Local</span>
+      <input id="localPath" readonly aria-label="Local folder" value="No folder open">
+      <button id="btnOpenFolder">Open folder</button>
+      <button id="btnAddFiles" title="Pick files without opening a folder">Files</button>
+      <button id="btnLocalUp" aria-label="Parent folder">Up</button>
+      <button id="btnLocalRefresh" aria-label="Refresh local">Refresh</button>
+    </header>
+    <div class="listwrap" id="localWrap">
+      <table>
+        <thead><tr><th>Name</th><th style="width:88px">Size</th><th style="width:112px">Modified</th></tr></thead>
+        <tbody id="localList"></tbody>
+      </table>
+      <div class="empty" id="localEmpty">
+        <b>No local folder open</b>
+        Open a folder to browse and drag files across. Chrome and Edge can open a real folder; other browsers can still pick files.
+      </div>
+    </div>
+  </section>
+
+  <section class="pane" id="remotePane">
+    <header>
+      <span class="title">Remote</span>
+      <input id="remotePath" aria-label="Remote path" value="/" spellcheck="false">
+      <button id="btnRemoteUp" aria-label="Parent directory">Up</button>
+      <button id="btnRemoteRefresh" aria-label="Refresh remote">Refresh</button>
+      <button id="btnMkdir">New folder</button>
+    </header>
+    <div class="listwrap" id="remoteWrap">
+      <table>
+        <thead><tr><th>Name</th><th style="width:88px">Size</th><th style="width:112px">Modified</th><th style="width:82px">Perms</th></tr></thead>
+        <tbody id="remoteList"></tbody>
+      </table>
+      <div class="empty" id="remoteEmpty">
+        <b>Not connected</b>
+        Fill in the host and password above and press Connect. You will need a relay first, since a browser cannot open an FTP socket on its own.
+      </div>
+    </div>
+  </section>
+</div>
+
+<section id="queue">
+  <header>
+    <span class="title">Transfer queue</span>
+    <span class="spacer"></span>
+    <span class="status" id="queueSummary">Empty</span>
+    <button id="btnClearDone">Clear finished</button>
+    <button id="btnCancelAll" class="danger">Cancel all</button>
+  </header>
+  <div class="listwrap">
+    <table>
+      <thead><tr><th style="width:26px"></th><th>File</th><th style="width:82px">Size</th><th style="width:130px">Progress</th><th style="width:180px">Status</th></tr></thead>
+      <tbody id="queueList"></tbody>
+    </table>
+  </div>
+</section>
+
+<div id="menu" class="hidden" role="menu"></div>
+
+<dialog id="relayDlg">
+  <h2>Relay</h2>
+  <div class="body">
+    <p>A browser cannot open a TCP socket, so FTP has to be carried by a small Cloudflare Worker that you deploy in your own account.</p>
+    <div class="warn"><b>The relay logs in as you, so it sees your password.</b> Deploy your own and do not use anyone else's. It stores nothing and logs no credential, but it does handle both.</div>
+    <label>Relay URL
+      <input id="relayUrl" placeholder="wss://ftp-relay.yourname.workers.dev" spellcheck="false">
+    </label>
+    <label>Relay token
+      <input id="relayToken" type="password" placeholder="the value you set with wrangler secret put RELAY_TOKEN">
+    </label>
+    <p>Deploy: <code>npx wrangler secret put RELAY_TOKEN</code> then <code>npx wrangler deploy</code>. The Worker source is in <code>relay/</code>.</p>
+  </div>
+  <footer>
+    <button data-close>Cancel</button>
+    <button id="relaySave" class="primary">Save</button>
+  </footer>
+</dialog>
+
+<dialog id="sitesDlg">
+  <h2>Sites</h2>
+  <div class="body">
+    <p>Saved connections. Passwords are never stored.</p>
+    <div class="sites" id="sitesList"></div>
+    <label>Save the current connection as
+      <input id="siteName" placeholder="Name this site">
+    </label>
+  </div>
+  <footer>
+    <button data-close>Close</button>
+    <button id="siteSave" class="primary">Save current</button>
+  </footer>
+</dialog>
+
+<dialog id="promptDlg">
+  <h2 id="promptTitle">Rename</h2>
+  <div class="body">
+    <label id="promptLabel">New name
+      <input id="promptInput">
+    </label>
+  </div>
+  <footer>
+    <button data-close>Cancel</button>
+    <button id="promptOk" class="primary">OK</button>
+  </footer>
+</dialog>
+
+<dialog id="confirmDlg">
+  <h2 id="confirmTitle">Delete</h2>
+  <div class="body"><p id="confirmText"></p></div>
+  <footer>
+    <button data-close>Cancel</button>
+    <button id="confirmOk" class="primary danger">Delete</button>
+  </footer>
+</dialog>
+<script>
+"use strict";
+/* ===========================================================================
+   ftp.html :: a browser FTP client.
+
+   Three moving parts: a relay client (WebSocket to your own Cloudflare
+   Worker), the local file system (File System Access API), and a queue that
+   runs one transfer at a time because there is one control connection.
+   =========================================================================== */
+
+const APP = { version: "2.0.0", contract: 2 };
+const $ = id => document.getElementById(id);
+const el = (tag, props, kids) => {
+  const n = document.createElement(tag);
+  if (props) for (const k in props) {
+    if (k === "class") n.className = props[k];
+    else if (k === "text") n.textContent = props[k];
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), props[k]);
+    else if (props[k] !== null && props[k] !== undefined) n.setAttribute(k, props[k]);
+  }
+  for (const c of [].concat(kids || [])) if (c) n.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+  return n;
+};
+const clear = n => { while (n.firstChild) n.removeChild(n.firstChild); };
+
+/* ---- state --------------------------------------------------------------- */
+const S = {
+  relay: { url: "", token: "" },
+  conn: null,                 /* the live Relay, or null */
+  remote: { cwd: "/", entries: [], sel: new Set() },
+  local: { dir: null, path: "", entries: [], sel: new Set(), stack: [] },
+  queue: [],
+  running: false,
+  sites: []
+};
+
+/* ---- little helpers ------------------------------------------------------ */
+function human(n) {
+  if (n === null || n === undefined || isNaN(n)) return "";
+  if (n < 1024) return n + " B";
+  const u = ["KB", "MB", "GB", "TB"];
+  let i = -1, v = n;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + " " + u[i];
+}
+function when(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  if (isNaN(d.getTime())) return "";
+  const p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+function joinPath(base, name) {
+  if (name === "..") { const p = base.replace(/\/+$/, "").split("/"); p.pop(); return p.join("/") || "/"; }
+  return (base.replace(/\/+$/, "") + "/" + name) || "/";
+}
+function log(kind, text) {
+  const box = $("log");
+  const at = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+  box.appendChild(el("div", { class: "l-" + kind, text }));
+  while (box.childElementCount > 600) box.removeChild(box.firstChild);
+  if (at) box.scrollTop = box.scrollHeight;
+}
+function status(text, mode) {
+  $("statusText").textContent = text;
+  $("dot").className = "dot" + (mode ? " " + mode : "");
+}
+function store(key, value) { try { localStorage.setItem("ftp." + key, JSON.stringify(value)); } catch (e) { void e; } }
+function recall(key, fallback) { try { const v = localStorage.getItem("ftp." + key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } }
+
+/* ===========================================================================
+   The relay client
+   =========================================================================== */
+class RelayError extends Error {
+  constructor(shape, message, detail) { super(message); this.shape = shape; this.detail = detail || ""; }
+}
+class Relay {
+  constructor(url, token) { this.url = url; this.token = token; this.ws = null; this.waiting = null; }
+  open() {
+    return new Promise((resolve, reject) => {
+      let ws;
+      try { ws = new WebSocket(this.url); } catch (e) { reject(new RelayError("transport", "Could not open a WebSocket to " + this.url)); return; }
+      ws.binaryType = "arraybuffer";
+      this.ws = ws;
+      ws.onopen = () => {
+        this.call({ op: "hello", token: this.token, contract: APP.contract }).then(h => {
+          if (h.contract !== APP.contract) {
+            this.close();
+            reject(new RelayError("stale_relay", "This page speaks relay contract " + APP.contract + " and the relay speaks " + h.contract + ". Redeploy the relay from the matching source."));
+          } else resolve(h);
+        }, reject);
+      };
+      ws.onerror = () => { if (!this.ws || this.ws.readyState !== 1) reject(new RelayError("transport", "The relay would not accept a connection. Check the URL and that the Worker is deployed.")); };
+      ws.onclose = () => { const w = this.waiting; this.waiting = null; if (w) w.reject(new RelayError("transport", "The relay connection closed.")); if (S.conn === this) onDisconnected(); };
+      ws.onmessage = ev => this.frame(ev.data);
+    });
+  }
+  frame(data) {
+    const w = this.waiting;
+    if (typeof data !== "string") { if (w && w.onBinary) w.onBinary(new Uint8Array(data)); return; }
+    let f;
+    try { f = JSON.parse(data); } catch (e) { return; }
+    if (f.op === "log") { log(f.dir === "out" ? "out" : "in", f.text); return; }
+    if (!w) return;
+    if (f.op === "error") { this.waiting = null; w.reject(new RelayError(f.shape || "transport", f.message || "The relay reported a failure.", f.detail)); return; }
+    if (w.onFrame && w.onFrame(f) === true) return;      /* consumed, keep waiting */
+    if (w.until && w.until.indexOf(f.op) < 0) return;
+    this.waiting = null;
+    w.resolve(f);
+  }
+  call(msg, opts) {
+    const o = opts || {};
+    return new Promise((resolve, reject) => {
+      if (!this.ws || this.ws.readyState !== 1) { reject(new RelayError("transport", "Not connected to the relay.")); return; }
+      this.waiting = { resolve, reject, until: o.until, onFrame: o.onFrame, onBinary: o.onBinary };
+      try { this.ws.send(JSON.stringify(msg)); } catch (e) { this.waiting = null; reject(new RelayError("transport", String(e))); }
+    });
+  }
+  async sendBytes(bytes) {
+    /* Keep the socket from ballooning on a fast disk and a slow line. */
+    while (this.ws.bufferedAmount > 4 * 1024 * 1024) await new Promise(r => setTimeout(r, 25));
+    this.ws.send(bytes);
+  }
+  close() { try { this.ws && this.ws.close(); } catch (e) { void e; } }
+}
+
+/* ===========================================================================
+   Listing parsers
+   =========================================================================== */
+function parseMlsd(text) {
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const i = line.indexOf("; ");
+    if (i < 0) continue;
+    const name = line.slice(i + 2);
+    const facts = {};
+    for (const f of line.slice(0, i).split(";")) {
+      const j = f.indexOf("=");
+      if (j > 0) facts[f.slice(0, j).toLowerCase()] = f.slice(j + 1);
+    }
+    const type = (facts.type || "").toLowerCase();
+    if (type === "cdir" || type === "pdir" || name === "." || name === "..") continue;
+    out.push({
+      name,
+      dir: type === "dir",
+      size: facts.size ? parseInt(facts.size, 10) : null,
+      mtime: facts.modify ? mlsdTime(facts.modify) : null,
+      perm: facts["unix.mode"] || facts.perm || ""
+    });
+  }
+  return out;
+}
+function mlsdTime(s) {
+  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(s);
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+}
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+function parseList(text) {
+  const out = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\s+$/, "");
+    if (!line) continue;
+    /* Windows style: 08-01-26  12:00PM       <DIR>          name */
+    let m = /^(\d{2})-(\d{2})-(\d{2,4})\s+(\d{2}):(\d{2})(AM|PM)?\s+(<DIR>|[\d,]+)\s+(.+)$/i.exec(line);
+    if (m) {
+      let hh = parseInt(m[4], 10);
+      if (/pm/i.test(m[6] || "") && hh < 12) hh += 12;
+      if (/am/i.test(m[6] || "") && hh === 12) hh = 0;
+      const yr = m[3].length === 2 ? 2000 + parseInt(m[3], 10) : parseInt(m[3], 10);
+      const isDir = /<DIR>/i.test(m[7]);
+      if (m[8] === "." || m[8] === "..") continue;
+      out.push({ name: m[8], dir: isDir, size: isDir ? null : parseInt(m[7].replace(/,/g, ""), 10),
+        mtime: new Date(yr, parseInt(m[1], 10) - 1, parseInt(m[2], 10), hh, parseInt(m[5], 10)).getTime(), perm: "" });
+      continue;
+    }
+    /* Unix long listing. The date is anchored explicitly, because a lazy match
+       for it swallows part of the file name on "Aug 14 02:19 readme.txt".
+       The owner and group columns vary between servers, so they are skipped. */
+    m = /^([-dlbcps])(\S{9})\s+(?:\S+\s+)*?(\d+)\s+([A-Za-z]{3}\s+\d{1,2}\s+(?:\d{1,2}:\d{2}|\d{4})|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2})\s+(.+)$/.exec(line);
+    if (!m) continue;
+    const rest = m[4], nameRaw = m[5];
+    let mtime = null;
+    let d = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})$/.exec(rest);
+    if (d) mtime = new Date(+d[1], +d[2] - 1, +d[3], +d[4], +d[5]).getTime();
+    else {
+      d = /^([A-Za-z]{3})\s+(\d{1,2})\s+(?:(\d{1,2}):(\d{2})|(\d{4}))$/.exec(rest.replace(/\s+/g, " ").trim());
+      if (d) {
+        const mo = MONTHS[d[1].toLowerCase()];
+        const yr = d[5] ? +d[5] : new Date().getFullYear();
+        if (mo !== undefined) mtime = new Date(yr, mo, +d[2], d[3] ? +d[3] : 0, d[4] ? +d[4] : 0).getTime();
+      }
+    }
+    let name = nameRaw, link = null;
+    if (m[1] === "l") { const i = nameRaw.indexOf(" -> "); if (i > 0) { name = nameRaw.slice(0, i); link = nameRaw.slice(i + 4); } }
+    if (name === "." || name === "..") continue;
+    out.push({ name, dir: m[1] === "d", link, size: m[1] === "d" ? null : parseInt(m[3], 10), mtime, perm: m[2] });
+  }
+  return out;
+}
+function sortEntries(list) {
+  return list.slice().sort((a, b) => (a.dir === b.dir) ? a.name.localeCompare(b.name, undefined, { numeric: true }) : (a.dir ? -1 : 1));
+}
+
+/* ===========================================================================
+   Connecting
+   =========================================================================== */
+async function connect() {
+  if (!S.relay.url) { openRelayDialog("Set the relay URL first. A browser cannot reach an FTP server without one."); return; }
+  const host = $("host").value.trim();
+  if (!host) { $("host").focus(); log("err", "Enter a host."); return; }
+  const proto = $("proto").value;
+  const port = parseInt($("port").value, 10) || (proto === "ftps_implicit" ? 990 : 21);
+  disconnect(true);
+  status("Connecting", "busy");
+  $("btnConnect").disabled = true;
+  const r = new Relay(S.relay.url, S.relay.token);
+  try {
+    log("note", "Connecting to relay " + S.relay.url);
+    const hello = await r.open();
+    log("note", "Relay " + hello.version + " ready");
+    S.conn = r;
+    r.onLog = true;
+    log("out", "Connecting to " + host + ":" + port);
+    const c = await r.call({ op: "connect", protocol: proto, host, port });
+    log("in", c.greeting);
+    if (proto !== "ftp" && !c.tls) log("err", "The control connection is not encrypted.");
+    const li = await r.call({ op: "login", user: $("user").value.trim(), password: $("pass").value });
+    log("note", "Logged in. Server features: " + (li.features.join(", ") || "none reported"));
+    status(host, "on");
+    $("btnDisconnect").disabled = false;
+    await listRemote(li.cwd || "/");
+  } catch (e) {
+    fail(e);
+    disconnect(true);
+  } finally {
+    $("btnConnect").disabled = false;
+  }
+}
+function fail(e) {
+  log("err", e.message || String(e));
+  if (e.detail) log("note", e.detail);
+  status(e.shape === "private_address" ? "Unreachable" : "Failed", "");
+}
+function disconnect(quiet) {
+  if (S.conn) { try { S.conn.call({ op: "quit" }); } catch (e) { void e; } S.conn.close(); S.conn = null; }
+  onDisconnected(quiet);
+}
+function onDisconnected(quiet) {
+  S.conn = null;
+  S.remote.entries = []; S.remote.sel.clear();
+  $("btnDisconnect").disabled = true;
+  renderRemote();
+  if (!quiet) { status("Not connected", ""); log("note", "Disconnected."); }
+}
+
+/* ===========================================================================
+   Remote side
+   =========================================================================== */
+async function listRemote(path) {
+  if (!S.conn) return;
+  status("Listing", "busy");
+  try {
+    const r = await S.conn.call({ op: "list", path: path === undefined ? "" : path });
+    S.remote.cwd = r.cwd;
+    S.remote.entries = sortEntries(r.format === "mlsd" ? parseMlsd(r.text) : parseList(r.text));
+    S.remote.sel.clear();
+    $("remotePath").value = r.cwd;
+    renderRemote();
+    status($("host").value.trim() || "Connected", "on");
+  } catch (e) { fail(e); }
+}
+async function remoteOp(msg, note) {
+  if (!S.conn) return;
+  try { await S.conn.call(msg); log("note", note); await listRemote(S.remote.cwd); }
+  catch (e) { fail(e); }
+}
+
+/* ===========================================================================
+   Local side
+   =========================================================================== */
+const canFolders = typeof window.showDirectoryPicker === "function";
+async function openFolder() {
+  if (!canFolders) { $("btnAddFiles").click(); return; }
+  try {
+    const dir = await window.showDirectoryPicker({ mode: "readwrite" });
+    S.local.stack = [];
+    await enterFolder(dir, dir.name);
+  } catch (e) { if (e && e.name !== "AbortError") log("err", "Could not open that folder: " + e.message); }
+}
+async function enterFolder(handle, name) {
+  S.local.dir = handle;
+  S.local.path = S.local.path && name !== handle.name ? S.local.path : (S.local.stack.map(s => s.name).concat(name).join("/"));
+  S.local.path = "/" + S.local.stack.map(s => s.name).concat(name).join("/").replace(/^\/+/, "");
+  await readFolder();
+}
+async function readFolder() {
+  const dir = S.local.dir;
+  if (!dir) return;
+  const out = [];
+  try {
+    for await (const [name, h] of dir.entries()) {
+      if (h.kind === "directory") out.push({ name, dir: true, handle: h });
+      else {
+        let size = null, mtime = null;
+        try { const f = await h.getFile(); size = f.size; mtime = f.lastModified; } catch (e) { void e; }
+        out.push({ name, dir: false, size, mtime, handle: h });
+      }
+    }
+  } catch (e) { log("err", "Could not read that folder: " + e.message); }
+  S.local.entries = sortEntries(out);
+  S.local.sel.clear();
+  $("localPath").value = S.local.path || "/";
+  renderLocal();
+}
+async function localUp() {
+  if (!S.local.stack.length) return;
+  const prev = S.local.stack.pop();
+  S.local.dir = prev.handle;
+  S.local.path = "/" + S.local.stack.map(s => s.name).concat(prev.name).join("/").replace(/^\/+/, "");
+  await readFolder();
+}
+async function localEnter(entry) {
+  S.local.stack.push({ name: S.local.path.split("/").pop() || S.local.dir.name, handle: S.local.dir });
+  S.local.dir = entry.handle;
+  S.local.path = (S.local.path.replace(/\/+$/, "") + "/" + entry.name);
+  await readFolder();
+}
+function addFiles() {
+  const input = el("input", { type: "file", multiple: "multiple", class: "hidden" });
+  input.addEventListener("change", () => {
+    const picked = Array.from(input.files).map(f => ({ name: f.name, dir: false, size: f.size, mtime: f.lastModified, file: f }));
+    S.local.entries = sortEntries(S.local.entries.filter(e => e.handle).concat(picked));
+    if (!S.local.path) { S.local.path = "(picked files)"; $("localPath").value = S.local.path; }
+    renderLocal();
+  });
+  document.body.appendChild(input);
+  input.click();
+  setTimeout(() => input.remove(), 60000);
+}
+async function readLocal(entry) {
+  if (entry.file) return new Uint8Array(await entry.file.arrayBuffer());
+  const f = await entry.handle.getFile();
+  return new Uint8Array(await f.arrayBuffer());
+}
+async function writeLocal(name, chunks, total) {
+  if (S.local.dir) {
+    const h = await S.local.dir.getFileHandle(name, { create: true });
+    const w = await h.createWritable();
+    for (const c of chunks) await w.write(c);
+    await w.close();
+    return "saved to " + (S.local.path || "the open folder");
+  }
+  const blob = new Blob(chunks, { type: "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const a = el("a", { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return "sent to your downloads";
+}
+
+/* ===========================================================================
+   Rendering
+   =========================================================================== */
+function rowFor(entry, side) {
+  const sel = (side === "local" ? S.local.sel : S.remote.sel).has(entry.name);
+  const tr = el("tr", { class: entry.dir ? "dir" : "", "aria-selected": sel ? "true" : "false", tabindex: "-1", draggable: "true" }, [
+    el("td", { class: "name", title: entry.link ? entry.name + " -> " + entry.link : entry.name }, [
+      el("span", { class: "ico", text: entry.dir ? "\u25B8" : "\u00B7" }),
+      entry.name + (entry.link ? "  \u2192 " + entry.link : "")
+    ]),
+    el("td", { class: "size", text: entry.dir ? "" : human(entry.size) }),
+    el("td", { class: "num", text: when(entry.mtime) })
+  ]);
+  if (side === "remote") tr.appendChild(el("td", { class: "perm", text: entry.perm || "" }));
+  tr.addEventListener("click", e => select(side, entry, e));
+  tr.addEventListener("dblclick", () => activate(side, entry));
+  tr.addEventListener("contextmenu", e => { e.preventDefault(); if (!(side === "local" ? S.local.sel : S.remote.sel).has(entry.name)) select(side, entry, {}); showMenu(e, side, entry); });
+  tr.addEventListener("dragstart", e => {
+    if (!(side === "local" ? S.local.sel : S.remote.sel).has(entry.name)) select(side, entry, {});
+    e.dataTransfer.setData("text/plain", side + ":" + entry.name);
+    e.dataTransfer.effectAllowed = "copy";
+  });
+  return tr;
+}
+function renderLocal() {
+  const body = $("localList");
+  clear(body);
+  const has = S.local.entries.length > 0;
+  $("localEmpty").classList.toggle("hidden", has || !!S.local.path);
+  $("btnLocalUp").disabled = !S.local.stack.length;
+  if (has && S.local.stack.length) body.appendChild(upRow("local"));
+  for (const e of S.local.entries) body.appendChild(rowFor(e, "local"));
+  if (!has && S.local.path) body.appendChild(el("tr", {}, [el("td", { colspan: "3", class: "empty", text: "This folder is empty." })]));
+}
+function renderRemote() {
+  const body = $("remoteList");
+  clear(body);
+  const on = !!S.conn;
+  $("remoteEmpty").classList.toggle("hidden", on);
+  $("btnMkdir").disabled = !on;
+  $("btnRemoteUp").disabled = !on || S.remote.cwd === "/";
+  $("btnRemoteRefresh").disabled = !on;
+  if (!on) return;
+  if (S.remote.cwd !== "/") body.appendChild(upRow("remote"));
+  for (const e of S.remote.entries) body.appendChild(rowFor(e, "remote"));
+  if (!S.remote.entries.length) body.appendChild(el("tr", {}, [el("td", { colspan: "4", class: "empty", text: "This directory is empty." })]));
+}
+function upRow(side) {
+  const tr = el("tr", { class: "dir", tabindex: "-1" }, [
+    el("td", { class: "name" }, [el("span", { class: "ico", text: "\u25B4" }), ".."]),
+    el("td", {}), el("td", {})
+  ]);
+  if (side === "remote") tr.appendChild(el("td", {}));
+  tr.addEventListener("dblclick", () => side === "local" ? localUp() : listRemote(joinPath(S.remote.cwd, "..")));
+  return tr;
+}
+function select(side, entry, e) {
+  const set = side === "local" ? S.local.sel : S.remote.sel;
+  if (!e || (!e.ctrlKey && !e.metaKey && !e.shiftKey)) set.clear();
+  if (set.has(entry.name) && e && (e.ctrlKey || e.metaKey)) set.delete(entry.name); else set.add(entry.name);
+  side === "local" ? renderLocal() : renderRemote();
+}
+function selected(side) {
+  const set = side === "local" ? S.local.sel : S.remote.sel;
+  const list = side === "local" ? S.local.entries : S.remote.entries;
+  return list.filter(e => set.has(e.name));
+}
+function activate(side, entry) {
+  if (entry.dir) return side === "local" ? localEnter(entry) : listRemote(joinPath(S.remote.cwd, entry.name));
+  return side === "local" ? enqueueUpload([entry]) : enqueueDownload([entry]);
+}
+
+/* ===========================================================================
+   The transfer queue. One control connection, so one transfer at a time.
+   =========================================================================== */
+let nextId = 1;
+function enqueue(job) {
+  job.id = nextId++;
+  job.done = 0;
+  job.state = "waiting";
+  job.note = "Queued";
+  S.queue.push(job);
+  renderQueue();
+  pump();
+}
+function enqueueUpload(entries) {
+  if (!S.conn) { log("err", "Connect first."); return; }
+  for (const e of entries) {
+    if (e.dir) { log("note", "Skipping folder " + e.name + ". Folder uploads are not in this version."); continue; }
+    enqueue({ dir: "up", name: e.name, size: e.size, entry: e, remote: joinPath(S.remote.cwd, e.name) });
+  }
+}
+function enqueueDownload(entries) {
+  if (!S.conn) return;
+  for (const e of entries) {
+    if (e.dir) { log("note", "Skipping folder " + e.name + ". Folder downloads are not in this version."); continue; }
+    enqueue({ dir: "down", name: e.name, size: e.size, remote: joinPath(S.remote.cwd, e.name) });
+  }
+}
+async function pump() {
+  if (S.running) return;
+  const job = S.queue.find(j => j.state === "waiting");
+  if (!job) { renderQueue(); return; }
+  if (!S.conn) { job.state = "failed"; job.note = "Not connected"; renderQueue(); return; }
+  S.running = true;
+  job.state = "running"; job.note = job.dir === "up" ? "Uploading" : "Downloading";
+  renderQueue();
+  try {
+    if (job.dir === "up") await runUpload(job); else await runDownload(job);
+    job.state = "done";
+    if (job.dir === "up") await listRemote(S.remote.cwd);
+  } catch (e) {
+    job.state = job.cancelled ? "cancelled" : "failed";
+    job.note = job.cancelled ? "Cancelled" : (e.message || String(e));
+    if (!job.cancelled) { log("err", job.name + ": " + job.note); if (e.detail) log("note", e.detail); }
+  } finally {
+    S.running = false;
+    renderQueue();
+    setTimeout(pump, 0);
+  }
+}
+const CHUNK = 128 * 1024;
+async function runUpload(job) {
+  const bytes = await readLocal(job.entry);
+  job.size = bytes.length;
+  await S.conn.call({ op: "stor", path: job.remote }, { until: ["ready"] });
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    if (job.cancelled) throw new Error("cancelled");
+    const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+    await S.conn.sendBytes(slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength));
+    job.done = Math.min(i + CHUNK, bytes.length);
+    renderQueue();
+  }
+  const r = await S.conn.call({ op: "storEnd" }, { until: ["stored"] });
+  job.done = job.size;
+  job.note = r.reply;
+  log("in", r.reply);
+  if (r.bytes !== job.size) job.note = "The relay wrote " + r.bytes + " bytes of " + job.size;
+}
+async function runDownload(job) {
+  const chunks = [];
+  let got = 0;
+  const r = await S.conn.call({ op: "retr", path: job.remote }, {
+    until: ["retrEnd"],
+    onFrame: f => { if (f.op === "retrBegin") { if (f.size) job.size = f.size; return true; } return false; },
+    onBinary: b => { chunks.push(b); got += b.length; job.done = got; renderQueue(); }
+  });
+  job.size = r.bytes;
+  job.done = r.bytes;
+  const where = await writeLocal(job.name, chunks, r.bytes);
+  job.note = human(r.bytes) + ", " + where;
+  log("in", r.reply);
+  if (S.local.dir) readFolder();
+}
+function renderQueue() {
+  const body = $("queueList");
+  clear(body);
+  for (const j of S.queue) {
+    const pct = j.size ? Math.min(100, Math.round(j.done / j.size * 100)) : (j.state === "done" ? 100 : 0);
+    const cls = j.state === "done" ? "done" : (j.state === "failed" || j.state === "cancelled" ? "bad" : "");
+    const st = j.state === "done" ? "st-done" : (j.state === "failed" || j.state === "cancelled" ? "st-bad" : (j.state === "running" ? "st-run" : "st-wait"));
+    body.appendChild(el("tr", {}, [
+      el("td", { class: "num", text: j.dir === "up" ? "\u2191" : "\u2193", title: j.dir === "up" ? "Upload" : "Download" }),
+      el("td", { class: "name", title: j.remote, text: j.name }),
+      el("td", { class: "size", text: human(j.size) }),
+      el("td", {}, [el("div", { class: "prog " + cls }, [el("i", { style: "width:" + pct + "%" }), el("span", { text: pct + "%" })])]),
+      el("td", { class: st, title: j.note, text: j.note })
+    ]));
+  }
+  const active = S.queue.filter(j => j.state === "waiting" || j.state === "running").length;
+  const bad = S.queue.filter(j => j.state === "failed").length;
+  $("queueSummary").textContent = S.queue.length
+    ? (active ? active + " to go" : "Finished") + (bad ? ", " + bad + " failed" : "")
+    : "Empty";
+}
+
+/* ===========================================================================
+   Context menu
+   =========================================================================== */
+function showMenu(e, side, entry) {
+  const m = $("menu");
+  clear(m);
+  const items = [];
+  const picks = selected(side);
+  const many = picks.length > 1 ? " (" + picks.length + ")" : "";
+  if (side === "local") {
+    items.push(["Upload" + many, () => enqueueUpload(picks), !S.conn || !picks.length]);
+    items.push(["Open folder", openFolder, false]);
+    items.push(["Refresh", readFolder, !S.local.dir]);
+  } else {
+    items.push(["Download" + many, () => enqueueDownload(picks), !picks.length]);
+    items.push(null);
+    items.push(["Rename", () => renameRemote(entry), !entry]);
+    items.push(["Delete" + many, () => deleteRemote(picks), !picks.length]);
+    items.push(["Permissions", () => chmodRemote(entry), !entry || entry.dir]);
+    items.push(null);
+    items.push(["New folder", mkdirRemote, false]);
+    items.push(["Refresh", () => listRemote(S.remote.cwd), false]);
+  }
+  for (const it of items) {
+    if (!it) { m.appendChild(el("hr")); continue; }
+    const b = el("button", { type: "button", role: "menuitem", text: it[0], onclick: () => { hideMenu(); it[1](); } });
+    if (it[2]) b.disabled = true;
+    m.appendChild(b);
+  }
+  m.classList.remove("hidden");
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.min(e.clientX, innerWidth - w - 6) + "px";
+  m.style.top = Math.min(e.clientY, innerHeight - h - 6) + "px";
+  const first = m.querySelector("button:not(:disabled)");
+  if (first) first.focus();
+}
+function hideMenu() { $("menu").classList.add("hidden"); }
+
+/* ===========================================================================
+   Remote file operations
+   =========================================================================== */
+function ask(title, label, value) {
+  return new Promise(resolve => {
+    $("promptTitle").textContent = title;
+    $("promptLabel").firstChild.textContent = label;
+    const input = $("promptInput");
+    input.value = value || "";
+    const dlg = $("promptDlg");
+    const ok = () => { dlg.close(); resolve(input.value.trim() || null); };
+    $("promptOk").onclick = ok;
+    input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); ok(); } };
+    dlg.onclose = () => resolve(null);
+    dlg.showModal();
+    input.focus(); input.select();
+  });
+}
+function confirmAsk(title, text, okLabel) {
+  return new Promise(resolve => {
+    $("confirmTitle").textContent = title;
+    $("confirmText").textContent = text;
+    $("confirmOk").textContent = okLabel || "Delete";
+    const dlg = $("confirmDlg");
+    $("confirmOk").onclick = () => { dlg.close(); resolve(true); };
+    dlg.onclose = () => resolve(false);
+    dlg.showModal();
+  });
+}
+async function renameRemote(entry) {
+  if (!entry) return;
+  const name = await ask("Rename", "New name", entry.name);
+  if (!name || name === entry.name) return;
+  await remoteOp({ op: "rename", from: joinPath(S.remote.cwd, entry.name), to: joinPath(S.remote.cwd, name) },
+    "Renamed " + entry.name + " to " + name);
+}
+async function deleteRemote(picks) {
+  if (!picks.length) return;
+  const what = picks.length === 1 ? picks[0].name : picks.length + " items";
+  if (!(await confirmAsk("Delete", "Delete " + what + " from " + S.remote.cwd + "? This cannot be undone."))) return;
+  for (const p of picks) {
+    try {
+      await S.conn.call({ op: p.dir ? "rmdir" : "delete", path: joinPath(S.remote.cwd, p.name) });
+      log("note", "Deleted " + p.name);
+    } catch (e) { fail(e); }
+  }
+  listRemote(S.remote.cwd);
+}
+async function mkdirRemote() {
+  const name = await ask("New folder", "Folder name", "");
+  if (!name) return;
+  await remoteOp({ op: "mkdir", path: joinPath(S.remote.cwd, name) }, "Created " + name);
+}
+async function chmodRemote(entry) {
+  if (!entry) return;
+  const guess = /^[rwx-]{9}$/.test(entry.perm || "") ? permToOctal(entry.perm) : "644";
+  const mode = await ask("Permissions", "Octal mode for " + entry.name, guess);
+  if (!mode) return;
+  if (!/^[0-7]{3,4}$/.test(mode)) { log("err", "A mode looks like 644 or 0755."); return; }
+  await remoteOp({ op: "chmod", path: joinPath(S.remote.cwd, entry.name), mode }, "Set " + entry.name + " to " + mode);
+}
+function permToOctal(p) {
+  let out = "";
+  for (let i = 0; i < 9; i += 3) {
+    out += (p[i] === "r" ? 4 : 0) + (p[i + 1] === "w" ? 2 : 0) + (p[i + 2] === "x" ? 1 : 0);
+  }
+  return out;
+}
+
+/* ===========================================================================
+   Dialogs, drag and drop, keys, boot
+   =========================================================================== */
+function openRelayDialog(why) {
+  if (why) log("err", why);
+  $("relayUrl").value = S.relay.url;
+  $("relayToken").value = S.relay.token;
+  $("relayDlg").showModal();
+  $("relayUrl").focus();
+}
+function saveRelay() {
+  let url = $("relayUrl").value.trim();
+  if (url.startsWith("https://")) url = "wss://" + url.slice(8);
+  if (url.startsWith("http://")) url = "ws://" + url.slice(7);
+  if (url && !/^wss?:\/\//.test(url)) url = "wss://" + url;
+  S.relay.url = url.replace(/\/+$/, "");
+  S.relay.token = $("relayToken").value;
+  store("relay", { url: S.relay.url });          /* the token is not written to disk */
+  $("relayDlg").close();
+  log("note", S.relay.url ? "Relay set to " + S.relay.url : "Relay cleared.");
+}
+function renderSites() {
+  const box = $("sitesList");
+  clear(box);
+  if (!S.sites.length) { box.appendChild(el("div", { class: "empty", text: "No saved sites yet." })); return; }
+  for (const s of S.sites) {
+    box.appendChild(el("div", { class: "site" }, [
+      el("b", { text: s.name }),
+      el("span", { text: s.user ? s.user + "@" + s.host + ":" + s.port : s.host + ":" + s.port }),
+      el("button", { type: "button", text: "Load", onclick: () => { loadSite(s); $("sitesDlg").close(); } }),
+      el("button", { type: "button", class: "danger", text: "Remove", onclick: () => { S.sites = S.sites.filter(x => x !== s); store("sites", S.sites); renderSites(); } })
+    ]));
+  }
+}
+function loadSite(s) {
+  $("proto").value = s.proto; $("host").value = s.host;
+  $("user").value = s.user; $("port").value = s.port;
+  $("pass").value = ""; $("pass").focus();
+  log("note", "Loaded " + s.name + ". Enter the password and press Connect.");
+}
+function saveSite() {
+  const name = $("siteName").value.trim() || $("host").value.trim();
+  if (!name) return;
+  const site = { name, proto: $("proto").value, host: $("host").value.trim(), user: $("user").value.trim(), port: $("port").value.trim() || "21" };
+  S.sites = S.sites.filter(s => s.name !== name).concat([site]);
+  store("sites", S.sites);
+  $("siteName").value = "";
+  renderSites();
+  log("note", "Saved " + name + ". Passwords are never stored.");
+}
+
+function wireDrops() {
+  const setup = (wrap, side) => {
+    wrap.addEventListener("dragover", e => {
+      if (side === "remote" && !S.conn) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = "copy"; wrap.classList.add("drop");
+    });
+    wrap.addEventListener("dragleave", () => wrap.classList.remove("drop"));
+    wrap.addEventListener("drop", async e => {
+      e.preventDefault(); wrap.classList.remove("drop");
+      const from = (e.dataTransfer.getData("text/plain") || "").split(":")[0];
+      if (side === "remote" && from === "local") return enqueueUpload(selected("local"));
+      if (side === "local" && from === "remote") return enqueueDownload(selected("remote"));
+      if (side === "remote" && e.dataTransfer.files.length) {
+        /* files dragged in from the desktop go straight up */
+        const picked = Array.from(e.dataTransfer.files).map(f => ({ name: f.name, dir: false, size: f.size, file: f }));
+        S.local.entries = sortEntries(S.local.entries.concat(picked));
+        renderLocal();
+        enqueueUpload(picked);
+      }
+    });
+  };
+  setup($("remoteWrap"), "remote");
+  setup($("localWrap"), "local");
+}
+
+function boot() {
+  S.relay = Object.assign({ url: "", token: "" }, recall("relay", {}));
+  S.sites = recall("sites", []);
+
+  $("btnConnect").addEventListener("click", connect);
+  $("btnDisconnect").addEventListener("click", () => disconnect());
+  $("btnRelay").addEventListener("click", () => openRelayDialog());
+  $("relaySave").addEventListener("click", saveRelay);
+  $("btnSites").addEventListener("click", () => { renderSites(); $("sitesDlg").showModal(); });
+  $("siteSave").addEventListener("click", saveSite);
+  for (const b of document.querySelectorAll("dialog [data-close]")) b.addEventListener("click", () => b.closest("dialog").close());
+
+  $("btnOpenFolder").addEventListener("click", openFolder);
+  $("btnAddFiles").addEventListener("click", addFiles);
+  $("btnLocalUp").addEventListener("click", localUp);
+  $("btnLocalRefresh").addEventListener("click", readFolder);
+  $("btnRemoteUp").addEventListener("click", () => listRemote(joinPath(S.remote.cwd, "..")));
+  $("btnRemoteRefresh").addEventListener("click", () => listRemote(S.remote.cwd));
+  $("btnMkdir").addEventListener("click", mkdirRemote);
+  $("remotePath").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); listRemote($("remotePath").value.trim() || "/"); } });
+  $("proto").addEventListener("change", () => { $("port").placeholder = $("proto").value === "ftps_implicit" ? "990" : "21"; });
+  for (const id of ["host", "user", "pass", "port"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") connect(); });
+
+  $("btnClearDone").addEventListener("click", () => { S.queue = S.queue.filter(j => j.state === "waiting" || j.state === "running"); renderQueue(); });
+  $("btnCancelAll").addEventListener("click", () => {
+    for (const j of S.queue) { if (j.state === "waiting") { j.state = "cancelled"; j.note = "Cancelled"; } if (j.state === "running") j.cancelled = true; }
+    renderQueue();
+  });
+
+  document.addEventListener("click", e => { if (!e.target.closest("#menu")) hideMenu(); });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") hideMenu();
+    if (document.querySelector("dialog[open]")) return;
+    const tag = (e.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "select") return;
+    if (e.key === "F5") { e.preventDefault(); S.conn ? listRemote(S.remote.cwd) : readFolder(); }
+    if (e.key === "F2") { const p = selected("remote")[0]; if (p) renameRemote(p); }
+    if (e.key === "Delete") { const p = selected("remote"); if (p.length) deleteRemote(p); }
+  });
+  window.addEventListener("beforeunload", e => {
+    if (S.queue.some(j => j.state === "running")) { e.preventDefault(); e.returnValue = ""; }
+  });
+
+  wireDrops();
+  renderLocal(); renderRemote(); renderQueue();
+  $("btnAddFiles").classList.toggle("hidden", canFolders === false ? false : false);
+  if (!canFolders) log("note", "This browser cannot open a whole folder. Use Files to pick individual files; downloads will go to your downloads folder.");
+  log("note", "Ready. Version " + APP.version + ".");
+  if (!S.relay.url) log("note", "No relay set yet. Press Relay to point this at your own Cloudflare Worker.");
+  else log("note", "Relay " + S.relay.url + ". Enter the token in the Relay dialog before connecting.");
+}
+document.addEventListener("DOMContentLoaded", boot);
+</script>
+</body>
+</html>

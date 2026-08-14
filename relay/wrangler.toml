@@ -1,0 +1,14 @@
+# Deploy your own:
+#
+#   npx wrangler secret put RELAY_TOKEN
+#   npx wrangler deploy
+#
+# There are deliberately no storage bindings here. A relay that stores nothing
+# cannot leak what it never held.
+
+name = "ftp-relay"
+main = "src/index.js"
+compatibility_date = "2026-05-01"
+
+[observability]
+enabled = true
